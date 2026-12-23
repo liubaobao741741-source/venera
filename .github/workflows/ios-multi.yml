@@ -1,0 +1,57 @@
+name: iOS build multi
+run-name: iOS build multi
+on:
+  workflow_dispatch: {}
+
+jobs:
+  macos14:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          architecture: x64
+      - run: sudo xcode-select --switch /Applications/Xcode_16.2.app || ls /Applications | grep -i xcode
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - run: |
+          cd build/ios/iphoneos
+          mkdir -p Payload
+          mv Runner.app Payload/
+          zip -r venera-ios.ipa Payload
+      - run: |
+          APP_VERSION=$(grep "^version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ')
+          mkdir -p result
+          mv build/ios/iphoneos/venera-ios.ipa "result/venera-ios-$APP_VERSION.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios_macos14
+          path: result/
+
+  macos13:
+    runs-on: macos-13
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          architecture: x64
+      - run: sudo xcode-select --switch /Applications/Xcode_15.2.app || ls /Applications | grep -i xcode
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - run: |
+          cd build/ios/iphoneos
+          mkdir -p Payload
+          mv Runner.app Payload/
+          zip -r venera-ios.ipa Payload
+      - run: |
+          APP_VERSION=$(grep "^version:" pubspec.yaml | cut -d':' -f2 | tr -d ' ')
+          mkdir -p result
+          mv build/ios/iphoneos/venera-ios.ipa "result/venera-ios-$APP_VERSION.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios_macos13
+          path: result/
