@@ -1,6 +1,6 @@
 // 放到 lib/pages/source_health.dart
-// 给 Venera 增加「批量失效检查」：逐个用源自己的接口发真实请求，
-// 分成 正常 / 可疑（能连上但拿不到数据）/ 失效（报错或超时），可一键删除。
+// Venera「批量失效检查」：逐个用源自己的接口发真实请求，
+// 分 正常 / 失效 / 可疑，结果页可逐项勾选后删除。
 
 import 'dart:async';
 
@@ -36,7 +36,6 @@ class SourceHealth {
 
   static const List<String> keywords = ["漫画", "海贼王"];
 
-  /// 体检全部已安装源，失效的排最前面
   static Future<List<SourceHealthResult>> checkAll({
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
@@ -52,8 +51,7 @@ class SourceHealth {
         if (isCancelled?.call() ?? false) return;
         if (index >= total) return;
         final source = sources[index++];
-        final r = await checkOne(source);
-        results.add(r);
+        results.add(await checkOne(source));
         done++;
         onProgress?.call(done, total);
       }
@@ -71,7 +69,6 @@ class SourceHealth {
     return results;
   }
 
-  /// 单个源：优先测搜索接口，其次测探索页；都没有就跳过
   static Future<SourceHealthResult> checkOne(ComicSource source) async {
     final search = source.searchPageData;
     if (search?.loadPage != null) {
@@ -211,8 +208,7 @@ class _SourceHealthButtonState extends State<SourceHealthButton> {
   bool isLoading = false;
 
   void check() async {
-    final all = ComicSource.all();
-    if (all.isEmpty) {
+    if (ComicSource.all().isEmpty) {
       context.showMessage(message: "还没有安装任何漫画源");
       return;
     }
@@ -249,76 +245,19 @@ class _SourceHealthButtonState extends State<SourceHealthButton> {
       App.rootContext.showMessage(message: "全部 ${results.length} 个源都正常");
       return;
     }
-    _showResult(dead, empty, okCount, results.length);
-  }
 
-  void _showResult(
-    List<SourceHealthResult> dead,
-    List<SourceHealthResult> empty,
-    int okCount,
-    int total,
-  ) async {
-    final buffer = StringBuffer();
-    buffer.writeln("共 $total 个源：正常 $okCount、失效 ${dead.length}、可疑 ${empty.length}");
-    if (dead.isNotEmpty) {
-      buffer.writeln("");
-      buffer.writeln("【失效】");
-      for (final e in dead) {
-        buffer.writeln("· ${e.name}：${e.detail}");
-      }
-    }
-    if (empty.isNotEmpty) {
-      buffer.writeln("");
-      buffer.writeln("【可疑：能连上但没数据，可能需登录或限流】");
-      for (final e in empty) {
-        buffer.writeln("· ${e.name}：${e.detail}");
-      }
-    }
-    final text = buffer.toString();
-
-    var action = 0; // 1 = 只删失效, 2 = 全删
-    await showDialog(
+    final selected = await showDialog<List<String>>(
       context: App.rootContext,
-      builder: (context) {
-        return ContentDialog(
-          title: "批量失效检查结果",
-          content: SingleChildScrollView(
-            child: Text(text).paddingHorizontal(16),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => context.pop(),
-              child: const Text("取消"),
-            ),
-            if (empty.isNotEmpty)
-              TextButton(
-                onPressed: () {
-                  action = 2;
-                  context.pop();
-                },
-                child: Text("全删 ${dead.length + empty.length}"),
-              ),
-            if (dead.isNotEmpty)
-              FilledButton(
-                onPressed: () {
-                  action = 1;
-                  context.pop();
-                },
-                child: Text("删失效 ${dead.length}"),
-              ),
-          ],
-        );
-      },
+      builder: (ctx) => _HealthResultDialog(
+        dead: dead,
+        empty: empty,
+        okCount: okCount,
+        total: results.length,
+      ),
     );
-
-    final toRemove = action == 1
-        ? dead
-        : action == 2
-            ? [...dead, ...empty]
-            : <SourceHealthResult>[];
-    if (toRemove.isEmpty) return;
-    await SourceHealth.removeAll(toRemove.map((e) => e.key).toList());
-    App.rootContext.showMessage(message: "已删除 ${toRemove.length} 个源");
+    if (selected == null || selected.isEmpty) return;
+    await SourceHealth.removeAll(selected);
+    App.rootContext.showMessage(message: "已删除 ${selected.length} 个源");
   }
 
   @override
@@ -333,6 +272,232 @@ class _SourceHealthButtonState extends State<SourceHealthButton> {
           : const Icon(Icons.network_check),
       label: const Text("批量失效检查"),
       onPressed: check,
+    );
+  }
+}
+
+/// 检查结果面板：统计胶囊 + 可勾选列表
+class _HealthResultDialog extends StatefulWidget {
+  const _HealthResultDialog({
+    required this.dead,
+    required this.empty,
+    required this.okCount,
+    required this.total,
+  });
+
+  final List<SourceHealthResult> dead;
+  final List<SourceHealthResult> empty;
+  final int okCount;
+  final int total;
+
+  @override
+  State<_HealthResultDialog> createState() => _HealthResultDialogState();
+}
+
+class _HealthResultDialogState extends State<_HealthResultDialog> {
+  late Set<String> selected;
+
+  List<SourceHealthResult> get items => [...widget.dead, ...widget.empty];
+
+  @override
+  void initState() {
+    super.initState();
+    // 默认只勾失效的，可疑的要人工确认
+    selected = widget.dead.map((e) => e.key).toSet();
+  }
+
+  void _toggle(String key) {
+    setState(() {
+      if (!selected.remove(key)) {
+        selected.add(key);
+      }
+    });
+  }
+
+  Color _color(HealthStatus s) {
+    switch (s) {
+      case HealthStatus.dead:
+        return Colors.red;
+      case HealthStatus.empty:
+        return Colors.orange;
+      case HealthStatus.ok:
+        return Colors.green;
+    }
+  }
+
+  IconData _icon(HealthStatus s) {
+    switch (s) {
+      case HealthStatus.dead:
+        return Icons.error_outline;
+      case HealthStatus.empty:
+        return Icons.help_outline;
+      case HealthStatus.ok:
+        return Icons.check_circle_outline;
+    }
+  }
+
+  String _label(HealthStatus s) {
+    switch (s) {
+      case HealthStatus.dead:
+        return "失效";
+      case HealthStatus.empty:
+        return "可疑";
+      case HealthStatus.ok:
+        return "正常";
+    }
+  }
+
+  Widget _chip(String text, int count, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        "$text $count",
+        style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w600),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final allSelected = selected.length == items.length && items.isNotEmpty;
+
+    return ContentDialog(
+      title: "批量失效检查",
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                _chip("正常", widget.okCount, Colors.green),
+                _chip("失效", widget.dead.length, Colors.red),
+                _chip("可疑", widget.empty.length, Colors.orange),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(
+              children: [
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      if (allSelected) {
+                        selected.clear();
+                      } else {
+                        selected = items.map((e) => e.key).toSet();
+                      }
+                    });
+                  },
+                  child: Text(allSelected ? "取消全选" : "全选"),
+                ),
+                TextButton(
+                  onPressed: () {
+                    setState(() {
+                      selected = widget.dead.map((e) => e.key).toSet();
+                    });
+                  },
+                  child: const Text("只选失效"),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          SizedBox(
+            height: 340,
+            child: items.isEmpty
+                ? const Center(child: Text("没有失效源"))
+                : ListView.separated(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (context, i) {
+                      final e = items[i];
+                      final on = selected.contains(e.key);
+                      return InkWell(
+                        onTap: () => _toggle(e.key),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(8, 6, 16, 6),
+                          child: Row(
+                            children: [
+                              Checkbox(
+                                value: on,
+                                visualDensity: VisualDensity.compact,
+                                onChanged: (_) => _toggle(e.key),
+                              ),
+                              Icon(_icon(e.status),
+                                  size: 18, color: _color(e.status)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            e.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: theme.textTheme.bodyMedium
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          _label(e.status),
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: _color(e.status),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      e.detail,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: theme.textTheme.bodySmall?.copyWith(
+                                        color: theme
+                                            .colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text("取消"),
+        ),
+        FilledButton(
+          onPressed: selected.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(selected.toList()),
+          child: Text("删除 ${selected.length} 个"),
+        ),
+      ],
     );
   }
 }
