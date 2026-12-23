@@ -13,6 +13,7 @@ import 'package:venera/network/cookie_jar.dart';
 import 'package:venera/pages/webview.dart';
 import 'package:venera/utils/ext.dart';
 import 'package:venera/utils/io.dart';
+import 'package:venera/pages/source_health.dart';
 import 'package:venera/utils/translations.dart';
 
 class ComicSourcePage extends StatelessWidget {
@@ -258,6 +259,7 @@ class _BodyState extends State<_Body> {
                   label: Text("Help".tl),
                   onPressed: help,
                 ),
+                SourceHealthButton(),
                 _CheckUpdatesButton(),
               ],
             ).paddingHorizontal(12).paddingVertical(8),
